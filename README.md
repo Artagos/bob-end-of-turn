@@ -3,7 +3,8 @@
 **Start here.**
 - **Final results:** `reports/final_report.pdf` (all numbers on the final data: 34 AMI meetings, 16 test speakers).
 - **Extra checks done for the presentation:** `reports/qa_open_questions.md` (random baseline, label types, 2–5 s window, second training run, clustered uncertainty, per-turn interruptions, compute time) and `reports/qa_bob_vad_and_leak_probe.md` (scoring on pauses found by Bob's own voice detector; clip-cut leakage probe). Scripts: `scripts/qa_*.py`.
-- **Notebook:** `notebooks/steps1-3_end_of_turn.ipynb` covers steps 1–3 (data, timer baseline, classic models) on the *first* data release (3 test meetings), so its numbers differ from the final report.
+- **Notebook, whole project:** `notebooks/end_of_turn_full_project.ipynb`: data → labels → timer baseline → classic models → fine-tuning → decision rule and headline → stress tests → words → errors → speed → limits. Every number is computed from the saved results and matches the final report (generator: `scripts/make_notebook_full.py`; re-running needs the `data/` and `runs/` folders, not in this repo).
+- **Older notebook:** `notebooks/steps1-3_end_of_turn.ipynb` covers only steps 1–3, on the *first* data release (3 test meetings), so its numbers differ from the final report.
 - **Demos:** `demo/README.md` (live microphone demo, offline replay page).
 - **Reproducing:** needs the AMI and Smart Turn downloads under `data/` (not in this repo, ~50 GB) and `uv sync`; `scripts/reproduce.sh` reruns the pipeline. Bob's "brain" (the robot software, including shadow mode) is a separate project and not included here.
 
