@@ -1,0 +1,151 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@page { size: A4; margin: 16mm 16mm 16mm 16mm;
+  @bottom-right { content: counter(page) " / " counter(pages); font-size: 8pt; color: #888; } }
+body { font-family: 'DejaVu Sans', sans-serif; font-size: 9.6pt; color: #191919; line-height: 1.38; }
+h1 { font-size: 17pt; margin: 0 0 2pt 0; }
+.sub { color: #666666; margin-bottom: 10pt; }
+h2 { font-size: 12.5pt; margin: 14pt 0 4pt 0; border-bottom: 1.5px solid #e5e5e5; padding-bottom: 2pt; }
+h3 { font-size: 10.5pt; margin: 9pt 0 3pt 0; }
+p { margin: 3pt 0 5pt 0; }
+ul { margin: 2pt 0 5pt 0; padding-left: 15pt; } li { margin: 1.5pt 0; }
+table { border-collapse: collapse; width: 100%; margin: 4pt 0 6pt 0; font-size: 8.8pt; }
+th { text-align: left; color: #666666; font-weight: 600; border-bottom: 1.2px solid #cfcfcf; padding: 3pt 5pt; }
+td { border-bottom: 1px solid #eeeeee; padding: 3pt 5pt; }
+.box { background: #f3f7fd; border-left: 3px solid #257de0; padding: 6pt 9pt; margin: 6pt 0 8pt 0; }
+.note { color: #666666; font-size: 8.3pt; }
+img { width: 100%; }
+.keep { page-break-inside: avoid; }
+</style></head><body>
+
+<h1>End-of-turn prediction for Bob: phase 2</h1>
+<div class="sub">Retraining Smart Turn · adding Bob's own speech recognition · getting ready to collect Bob's data
+&nbsp;·&nbsp; 15 December 2026</div>
+
+<div class="box"><b>In short</b>
+<ul>
+<li><b>Retraining works.</b> Smart Turn retrained on meeting audio goes from AUC 0.61 to <b>0.81</b> on Bob-like
+audio. When it interrupts about as often as Bob's 700 ms timer, it answers about <b>0.09&ndash;0.17 s faster</b>
+on Bob-like and headset audio, and 0.03&ndash;0.05 s faster on the table mic. 500 example pauses already reach 0.76.
+It decides in 37 ms on the CPU.</li>
+<li><b>Bob's own transcripts don't help in practice.</b> Words were the best signal with human transcripts
+(AUC 0.81), but Bob's speech recognition drops this to 0.59&ndash;0.64. The text also only arrives about
+1.05 s after the pause, later than the 700 ms timer.</li>
+<li><b>Bob's automatic labels can be trusted one-on-one</b> (96% agreement, &kappa; 0.80) but not with several
+people (&kappa; 0.20). A useful Bob test set needs about 2&ndash;2.5 h from 8 or more people. No one was recorded yet.</li>
+</ul></div>
+
+<h2>The task and the baseline</h2>
+<p>When someone talking to Bob pauses, has that person finished their turn (Bob should answer), or are they
+only pausing (Bob should keep listening)? Bob decides with a fixed timer today: he answers after 700 ms of
+silence. On the AMI meeting recordings, that timer cuts off <b>28%</b> of mid-turn pauses; through Bob's own
+voice detector, about <b>39%</b>. A model is useful if it answers sooner than a timer that interrupts
+equally often.</p>
+<p class="note">Data: 12 AMI meetings (CC BY 4.0), split by meeting; the test set is 3 meetings and 12 speakers,
+so differences under about 0.04 AUC are within noise. "Bob-like" audio is the headset audio passed through a
+simulation of Bob's channel (room echo, office noise, his microphone, his Opus compression).
+AUC: 0.5 = guessing, 1 = perfect.</p>
+
+<h2>1. Retraining Smart Turn on conversation and Bob-like audio</h2>
+<p>Smart Turn v3 is an open end-of-turn model (Pipecat; 8 M parameters). Used as is, it scores 0.98 on its
+own test set but only 0.61&ndash;0.65 on meetings. We retrained the whole model on 3,810 meeting pauses
+(table mic, headset and Bob-like versions of each) mixed with 8,000 of its original clips to limit forgetting.</p>
+<div class="keep"><img src="phase2_fig_auc.png"></div>
+<p>The retrained model is the best model that uses sound only. It matches the text model built on human
+transcripts, which Bob doesn't have. A second training run with a different seed gives the same picture
+(0.76&ndash;0.81).</p>
+
+<h3>Does Bob answer faster?</h3>
+<p>Each model's threshold was chosen on validation meetings to interrupt as often as the 700 ms timer. The table
+compares its average answer time with a timer that interrupts as often as the model actually did on the test
+meetings.</p>
+<table class="keep"><tr><th>Test audio</th><th>Model</th><th>Answer time</th><th>Interrupts</th>
+<th>Timer, same interruptions</th><th>Time saved</th></tr>
+<tr><td>Table mic</td><td>Retrained Smart Turn</td><td>619 ms</td><td>31%</td><td>653 ms</td><td><b>34 ms</b></td></tr>
+<tr><td>Table mic</td><td>Retrained Smart Turn, 2nd run</td><td>509 ms</td><td>37%</td><td>561 ms</td><td><b>52 ms</b></td></tr>
+<tr><td>Table mic</td><td>Text model, human transcripts*</td><td>470 ms</td><td>37%</td><td>560 ms</td><td><b>90 ms</b></td></tr>
+<tr><td>Headset</td><td>Retrained Smart Turn</td><td>452 ms</td><td>33%</td><td>621 ms</td><td><b>169 ms</b></td></tr>
+<tr><td>Headset</td><td>Retrained Smart Turn, 2nd run</td><td>445 ms</td><td>35%</td><td>584 ms</td><td><b>139 ms</b></td></tr>
+<tr><td>Headset</td><td>Text model, human transcripts*</td><td>516 ms</td><td>35%</td><td>585 ms</td><td><b>69 ms</b></td></tr>
+<tr><td>Bob-like audio</td><td>Retrained Smart Turn</td><td>534 ms</td><td>31%</td><td>654 ms</td><td><b>120 ms</b></td></tr>
+<tr><td>Bob-like audio</td><td>Retrained Smart Turn, 2nd run</td><td>520 ms</td><td>34%</td><td>606 ms</td><td><b>86 ms</b></td></tr>
+<tr><td>Bob-like audio</td><td>Text model, human transcripts*</td><td>498 ms</td><td>35%</td><td>579 ms</td><td><b>81 ms</b></td></tr></table>
+<p class="note">* Human transcripts are not available to Bob; shown as the upper bound for words. Interrupts are
+the share of mid-turn pauses Bob would talk into (the 700 ms timer: 28%). Point estimates; the per-speaker
+confidence intervals are about &plusmn;100 ms.</p>
+
+<h3>How much data is needed</h3>
+<div class="keep"><img src="phase2_fig_curve.png"></div>
+<p>Most of the gain comes from the first 500 pauses (about 25 minutes of conversation). That is good news for
+Bob: a small amount of his own data should be enough to adapt the model.</p>
+
+<h3>Cost of retraining</h3>
+<table class="keep"><tr><th></th><th>Pretrained</th><th>Retrained</th></tr>
+<tr><td>AUC on Smart Turn's own test set (clean / Bob-like)</td>
+<td>0.98 / 0.91</td>
+<td>0.96 / 0.85</td></tr>
+<tr><td>Decision time on Bob's laptop CPU (6 threads, int8)</td><td>20 ms</td><td>37 ms</td></tr>
+</table>
+<p>It forgets a little of its original data (0.98 &rarr; 0.96) and stays fast enough for Bob, whose
+decision budget is about 50 ms.</p>
+
+<h2>2. Sound plus words, with Bob's real speech recognition</h2>
+<p>We transcribed the table-mic test clips with exactly Bob's speech recognition (Whisper small, int8, CPU,
+English), then trained the text model on Bob's transcripts of the validation meetings.</p>
+<table class="keep"><tr><th>Text model</th><th>AUC (table mic, test)</th></tr>
+<tr><td>Human transcripts (upper bound)</td><td>0.81</td></tr>
+<tr><td>Trained on human transcripts, used on Bob's transcripts</td><td>0.60</td></tr>
+<tr><td>Bob's transcripts</td><td>0.59</td></tr>
+<tr><td>Bob's transcripts with Whisper's punctuation</td><td>0.64</td></tr>
+<tr><td>Retrained Smart Turn alone (sound)</td><td>0.77</td></tr>
+<tr><td>Retrained Smart Turn + Bob's transcripts combined</td><td>0.78</td></tr>
+</table>
+<p><b>Why words stop helping:</b> on far-field meeting audio, Bob's speech recognition gets about 42% of the
+words wrong (about 63% when compared with the full turn). The question mark Whisper adds is the most useful part
+of what remains.</p>
+<p><b>Timing makes it worse.</b> Bob starts speech recognition after 300 ms of silence, and it takes about
+0.76 s, so text exists only about <b>1.05 s</b> after the pause, after the 700 ms timer would have fired.
+Simulating that delay on the test meetings:</p>
+<table class="keep"><tr><th>How Bob decides</th><th>Answer time</th><th>Time saved vs timer</th></tr>
+<tr><td>Sound only (retrained Smart Turn) at 200 ms</td><td>648 ms</td><td>30 ms (CI &minus;82 to 147)</td></tr>
+<tr><td>Sound + words, waiting for speech recognition</td><td>1,042 ms</td><td>0 ms</td></tr>
+<tr><td><b>Sound at 200 ms, then words instead of the 1.5 s fallback</b></td><td>533 ms</td><td><b>122 ms (CI 12 to 220)</b></td></tr>
+<tr><td>What-if: speech recognition on the graphics card (~150 ms)</td><td>545 ms</td><td>137 ms (CI 79 to 190)</td></tr>
+</table>
+<p>So words are useful only as a <b>second step</b>: when the sound model isn't sure, Bob keeps listening and
+the transcript decides instead of the long fallback timer. Faster speech recognition would make text useful
+directly.</p>
+<p class="note">Shortcut taken: the text models were trained on the 1,258 validation pauses (not on a separate
+training set), and only the table-mic audio was transcribed. Smaller training data lowers the transcript
+models a little; the full run would not change the conclusion.</p>
+
+<h2>3. Getting ready to collect Bob's own data</h2>
+<p>Bob's brain now has an opt-in recorder (off by default) that saves each pause and labels it automatically:
+did the person continue within 3 s, or did the turn end? No one has been recorded yet. To check the labels without
+recording anyone, we played the test meetings through Bob's real hearing code and compared his labels with the
+known answers.</p>
+<table class="keep"><tr><th></th><th>One person talking to Bob (simulated)</th><th>Several people (table mic)</th></tr>
+<tr><td>Labels agree with the truth</td><td><b>96%</b> (&kappa; 0.80)</td><td>87% (&kappa; 0.20)</td></tr>
+<tr><td>Pauses found (onset within 100 ms)</td><td>42%</td><td>56%</td></tr>
+<tr><td>Effect of label errors on model scores</td><td colspan="2">about 0.01 AUC</td></tr>
+</table>
+<ul>
+<li><b>One person at a time only.</b> Bob can't tell voices apart, so when someone else takes over he records
+it as the first person continuing.</li>
+<li><b>How much data:</b> a pilot of 2&ndash;3 people &times; 15 min checks the setup; a reliable test set needs
+about 1,000 pauses (8+ people, about 2&ndash;2.5 h); adding a validation set for tuning needs about 4 h.</li>
+<li>The protocol, a short consent text and a 15-minute pilot script are in
+<i>ml/turn-taking/reports/bob_collection.md</i>.</li>
+</ul>
+
+<h2>Next steps</h2>
+<ul>
+<li>Run the 15-minute pilot once people agree, then collect about 2 hours of one-on-one talk as Bob's test set.</li>
+<li>Put the retrained Smart Turn into Bob behind a switch, with words as the second step instead of the
+1.5 s fallback.</li>
+<li>Retrain on Bob's own data (500 pauses should already help) and check the gain on his test set.</li>
+<li>Download the other 14 AMI meetings for tighter confidence intervals.</li>
+</ul>
+<p class="note">Limitations: meetings are not conversations with a robot; Bob's channel is simulated; the AMI
+test set is small (3 meetings); in meetings 81% of turn ends are someone else jumping in, which Bob rarely
+faces. Code, data pipeline and detailed reports: <i>stackchan-agent/ml/turn-taking</i>.</p>
+</body></html>

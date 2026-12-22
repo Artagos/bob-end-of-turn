@@ -1,0 +1,50 @@
+[project]
+name = "turntaking"
+version = "0.1.0"
+description = "End-of-turn prediction for Bob (StackChan): public data, baselines, Bob-domain evaluation"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "datasets>=5.2.0",
+    "faster-whisper>=1.2.1",
+    "huggingface-hub>=2.7.0",
+    "jiwer>=4.0.0",
+    "librosa>=1.0.1",
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "onnx>=1.23.2",
+    "onnxruntime>=1.32.0",
+    "onnxscript>=0.7.2",
+    "opuslib-next>=1.3.2",
+    "pandas>=3.1.2",
+    "praat-parselmouth>=0.4.7",
+    "pyarrow>=26.0.1",
+    "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+    "soundfile>=0.14.0",
+    "soxr>=1.2.0",
+    "torch>=2.11.0",
+    "tqdm>=4.70.1",
+    "transformers>=5.27.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.15,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.7.0",
+    "nbconvert>=7.18.0",
+    "pytest>=9.2.0",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }

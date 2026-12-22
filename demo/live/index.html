@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When should Bob answer? (live)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1020;
+    --panel: #141a2e;
+    --panel-2: #1b2340;
+    --line: #2a3352;
+    --text: #eef1f8;
+    --muted: #9aa3ba;
+    --faint: #5d6684;
+    --bob: #e76624;      /* Bob today: the 700 ms timer (validated dark slot 2) */
+    --model: #338ced;    /* with the model (validated dark slot 1) */
+    --speech: #7fa6ff;
+    --good: #0aac23;
+    --bad: #eb6263;
+    --radius: 18px;
+    font-size: clamp(12px, min(1.15vw, 2.05vh), 26px);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- header ---------- */
+  header { display: flex; align-items: center; gap: 1.2rem; padding: 0.7rem 1.6rem 0.2rem; }
+  header h1 { font-size: 2rem; margin: 0; letter-spacing: -0.02em; font-weight: 800; }
+  header h1 span { color: var(--muted); font-weight: 500; font-size: 1.1rem; margin-left: 0.6rem; letter-spacing: 0; }
+  .spacer { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.9rem; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); font-size: 0.95rem; color: var(--muted); white-space: nowrap; }
+  .chip b { color: var(--text); font-weight: 700; }
+  .dot { width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--faint); transition: background 0.1s; }
+  .dot.on { background: var(--speech); box-shadow: 0 0 0.6rem var(--speech); }
+  .dot.ok { background: var(--good); }
+  .dot.err { background: var(--bad); }
+  button.chip { cursor: pointer; font: inherit; font-size: 0.95rem; }
+  button.chip:hover { border-color: var(--model); }
+  kbd { font-family: inherit; font-size: 0.75em; padding: 0.05rem 0.4rem; border-radius: 6px; border: 1px solid var(--faint);
+    color: var(--muted); }
+
+  /* ---------- layout ---------- */
+  main { flex: 1; display: grid; gap: 1rem; padding: 0.6rem 1.6rem 0.4rem; min-height: 0;
+    grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);
+    grid-template-rows: minmax(7rem, 1fr) auto auto;
+    grid-template-areas: "time time" "race gauge" "score try"; }
+  .panel { background: var(--panel); border-radius: var(--radius); padding: 0.9rem 1.2rem; min-height: 0; position: relative;
+    border: 1px solid var(--line); }
+  .panel h2 { margin: 0 0 0.5rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted);
+    font-weight: 700; display: flex; gap: 1rem; align-items: baseline; }
+  .panel h2 .sub { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--faint); font-size: 0.85rem; }
+
+  /* ---------- timeline ---------- */
+  #timeline { grid-area: time; display: flex; flex-direction: column; }
+  #timeline canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+  .legend { display: inline-flex; gap: 1rem; align-items: center; }
+  .sw { display: inline-block; width: 0.9rem; height: 0.9rem; border-radius: 4px; vertical-align: -0.1rem; margin-right: 0.3rem; }
+
+  /* ---------- race ---------- */
+  #race { grid-area: race; display: flex; flex-direction: column; gap: 0.55rem; }
+  #banner { font-size: 1.4rem; font-weight: 700; line-height: 1.3; min-height: 1.3em; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; transition: color 0.3s; }
+  #banner.idle { color: var(--muted); font-weight: 500; }
+  #banner .hl-bad { color: var(--bad); }
+  #banner .hl-good { color: var(--good); }
+  .lane { display: grid; grid-template-columns: 3.8rem minmax(0, 1fr); gap: 1rem; align-items: center;
+    padding: 0.45rem 0.8rem; border-radius: 14px; background: var(--panel-2); border: 2px solid transparent;
+    transition: border-color 0.25s, background 0.25s; }
+  .lane.bad { border-color: var(--bad); background: #3a1c26; animation: shake 0.45s; }
+  .lane.good { border-color: var(--good); }
+  .lane-top { display: flex; align-items: baseline; gap: 0.8rem; }
+  .lane-name { font-size: 1.15rem; font-weight: 800; }
+  .lane-name small { font-weight: 500; color: var(--muted); font-size: 0.85rem; margin-left: 0.5rem; white-space: nowrap; }
+  .lane-status { margin-left: auto; font-size: 1.45rem; font-weight: 800; white-space: nowrap; }
+  .lane.bad .lane-status { color: var(--bad); }
+  .lane.good .lane-status { color: var(--good); }
+  .track { position: relative; height: 1.6rem; margin-top: 0.35rem; border-radius: 8px; background: #0f1426; overflow: visible; }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 8px; opacity: 0.45; }
+  .bob .fill { background: var(--bob); }
+  .model .fill { background: var(--model); }
+  .mark { position: absolute; top: -0.25rem; bottom: -0.25rem; width: 2px; background: var(--muted); }
+  .mark span { position: absolute; top: 50%; right: 0.4rem; transform: translateY(-50%); font-size: 0.72rem; color: var(--text);
+    opacity: 0.7; white-space: nowrap; z-index: 1; }
+  .flag { position: absolute; top: 50%; margin-left: 0.35rem; transform: translate(0, -50%) scale(0); transform-origin: left center;
+    padding: 0.1rem 0.6rem; z-index: 2; border-radius: 999px;
+    font-size: 0.85rem; font-weight: 800; color: #fff; white-space: nowrap; transition: transform 0.25s cubic-bezier(.3,1.6,.5,1); }
+  .flag.show { transform: translate(0, -50%) scale(1); }
+  .bob .flag { background: var(--bob); }
+  .model .flag { background: var(--model); }
+  .lane.bad .flag { background: var(--bad); }
+  .judge { display: flex; align-items: center; gap: 0.8rem; color: var(--muted); font-size: 0.85rem; margin-top: 0.2rem; }
+  .judge .track { flex: 1; height: 0.45rem; margin: 0; }
+  .judge .fill { background: var(--muted); opacity: 0.6; }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-10px); } 40% { transform: translateX(9px); }
+    60% { transform: translateX(-6px); } 80% { transform: translateX(4px); } }
+
+  /* little Bob faces (StackChan: a black screen, two eyes, a mouth) */
+  .face { width: 3.8rem; height: 2.85rem; border-radius: 12px; background: #000; position: relative; border: 3px solid var(--faint);
+    transition: border-color 0.2s; }
+  .bob .face { border-color: var(--bob); }
+  .model .face { border-color: var(--model); }
+  .lane.bad .face { border-color: var(--bad); }
+  .face .eye { position: absolute; top: 30%; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: #fff;
+    animation: blink 5s infinite; }
+  .face .eye.l { left: 26%; } .face .eye.r { right: 26%; }
+  .face .mouth { position: absolute; left: 50%; bottom: 22%; width: 1.3rem; height: 0.18rem; background: #fff; border-radius: 3px;
+    transform: translateX(-50%); transition: height 0.1s; }
+  .face.talk .mouth { animation: talk 0.18s infinite alternate; }
+  .lane.bad .face .eye { height: 0.18rem; top: 38%; border-radius: 2px; animation: none; }
+  .lane.bad .face .mouth { width: 0.9rem; height: 0.55rem; border-radius: 0.5rem 0.5rem 0 0; background: transparent;
+    border: 3px solid #fff; border-bottom: 0; animation: none; }
+  @keyframes talk { from { height: 0.18rem; } to { height: 0.8rem; border-radius: 0 0 0.6rem 0.6rem; } }
+  @keyframes blink { 0%, 96%, 100% { transform: scaleY(1); } 98% { transform: scaleY(0.1); } }
+
+  /* ---------- gauge ---------- */
+  #gauge { grid-area: gauge; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
+  #gauge h2 { align-self: stretch; }
+  #gauge svg { width: 100%; max-height: 10rem; flex: 1; min-height: 0; }
+  #pval { font-size: 3.8rem; font-weight: 800; line-height: 1; margin-top: -0.4rem; }
+  #pverdict { font-size: 1.35rem; font-weight: 800; margin-top: 0.3rem; min-height: 1.4em; }
+  #pexplain { color: var(--muted); font-size: 0.85rem; text-align: center; margin-top: 0.2rem; }
+
+  /* ---------- scoreboard ---------- */
+  #score { grid-area: score; display: flex; flex-direction: column; }
+  table.sb { width: 100%; border-collapse: collapse; }
+  .sb th { text-align: right; font-size: 0.95rem; color: var(--muted); font-weight: 700; padding: 0 0.6rem 0.2rem; }
+  .sb th:first-child, .sb td:first-child { text-align: left; }
+  .sb td { padding: 0.1rem 0.6rem; font-size: 1.05rem; border-top: 1px solid var(--line); }
+  .sb td.big { font-size: 2.1rem; font-weight: 800; text-align: right; }
+  .sb td small { color: var(--faint); font-size: 0.8rem; display: block; }
+  .sb .win { color: var(--good); }
+  #counts { color: var(--muted); font-size: 0.95rem; }
+  #counts b { color: var(--text); font-size: 1.15rem; }
+
+  /* ---------- try this ---------- */
+  #try { grid-area: try; overflow: hidden; }
+  #try ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.45rem; }
+  #try li { font-size: 0.86rem; line-height: 1.25; color: var(--muted); }
+  #try li b { color: var(--text); }
+  #try q { color: var(--text); font-style: italic; quotes: "\201C" "\201D"; }
+  #try .n { display: inline-block; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--panel-2); color: var(--text);
+    text-align: center; font-weight: 800; font-size: 0.8rem; line-height: 1.3rem; margin-right: 0.35rem; }
+
+  footer { display: flex; gap: 1.4rem; padding: 0.3rem 1.6rem 0.6rem; color: var(--faint); font-size: 0.78rem; white-space: nowrap;
+    overflow: hidden; }
+
+  /* ---------- overlay / toasts ---------- */
+  #overlay { position: fixed; inset: 0; background: rgba(6, 9, 20, 0.88); display: flex; align-items: center; justify-content: center;
+    z-index: 10; backdrop-filter: blur(4px); }
+  #overlay.hidden { display: none; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 2.4rem 3rem; max-width: 46rem;
+    text-align: center; }
+  .card h2 { font-size: 2.4rem; margin: 0 0 0.6rem; }
+  .card p { color: var(--muted); font-size: 1.15rem; line-height: 1.45; margin: 0.4rem 0; }
+  .card .err { color: var(--bad); font-weight: 600; }
+  .card code { background: #0f1426; padding: 0.15rem 0.45rem; border-radius: 6px; color: var(--text); font-size: 0.9em; }
+  #startBtn { margin-top: 1.4rem; font: inherit; font-size: 1.5rem; font-weight: 800; padding: 0.9rem 2.4rem; border-radius: 999px;
+    border: 0; background: var(--model); color: #fff; cursor: pointer; }
+  #startBtn:disabled { opacity: 0.5; cursor: default; }
+  #toast { position: fixed; left: 50%; bottom: 2.2rem; transform: translateX(-50%) translateY(200%); opacity: 0; visibility: hidden; background: var(--panel-2);
+    border: 1px solid var(--line); padding: 0.7rem 1.4rem; border-radius: 999px; font-size: 1.05rem;
+    transition: transform 0.3s, opacity 0.3s, visibility 0.3s;
+    z-index: 11; }
+  #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
+  #conn { position: fixed; top: 0; left: 0; right: 0; background: var(--bad); color: #fff; text-align: center; padding: 0.4rem;
+    font-weight: 700; z-index: 12; display: none; }
+  #conn code { background: rgba(0,0,0,0.25); padding: 0.05rem 0.4rem; border-radius: 6px; }
+</style>
+</head>
+<body>
+<div id="conn">Lost the demo server: reconnecting… (is it running? <code>uv run --no-sync python demo/live/server.py</code>)</div>
+
+<header>
+  <h1>When should Bob answer?<span>live: talk, pause, and see who interrupts you</span></h1>
+  <div class="spacer"></div>
+  <span class="chip"><span class="dot" id="micDot"></span><span id="micText">mic off</span></span>
+  <button class="chip" id="modelBtn" title="Switch model (M)">model: <b id="modelName">…</b> <kbd>M</kbd></button>
+</header>
+
+<main>
+  <section class="panel" id="timeline">
+    <h2>Your voice, last 10 seconds
+      <span class="sub legend">
+        <span><span class="sw" style="background:rgba(127,166,255,0.28)"></span>speech (Bob's voice detector)</span>
+        <span><span class="sw" style="background:var(--model)"></span>model: answer</span>
+        <span><span class="sw" style="border:2px solid var(--model)"></span>model: wait</span>
+        <span><span class="sw" style="background:var(--bad)"></span>someone interrupted you</span>
+      </span>
+    </h2>
+    <canvas id="tl"></canvas>
+  </section>
+
+  <section class="panel" id="race">
+    <h2>The race, at every pause <span class="sub">who answers, and was it too early?</span></h2>
+    <div id="banner" class="idle">Say something, then stop talking.</div>
+
+    <div class="lane bob" id="laneBob">
+      <div class="face" id="faceBob"><i class="eye l"></i><i class="eye r"></i><i class="mouth"></i></div>
+      <div>
+        <div class="lane-top"><span class="lane-name">Bob today<small>answers after 700 ms of silence</small></span>
+          <span class="lane-status" id="statBob">-</span></div>
+        <div class="track" id="trackBob"><div class="fill"></div><div class="flag"></div></div>
+      </div>
+    </div>
+
+    <div class="lane model" id="laneModel">
+      <div class="face" id="faceModel"><i class="eye l"></i><i class="eye r"></i><i class="mouth"></i></div>
+      <div>
+        <div class="lane-top"><span class="lane-name">With the model<small id="modelRule">decides at 200 ms · else 950 ms</small></span>
+          <span class="lane-status" id="statModel">-</span></div>
+        <div class="track" id="trackModel"><div class="fill"></div><div class="flag"></div></div>
+      </div>
+    </div>
+
+    <div class="judge"><span>did you keep talking? (we judge after 3 s)</span>
+      <div class="track" id="trackJudge"><div class="fill"></div></div></div>
+  </section>
+
+  <section class="panel" id="gauge">
+    <h2>P(you have finished)</h2>
+    <svg viewBox="0 -12 200 124" aria-label="probability gauge">
+      <path id="gTrack" fill="none" stroke="#0f1426" stroke-width="18" stroke-linecap="round"></path>
+      <path id="gArc" fill="none" stroke="var(--model)" stroke-width="18" stroke-linecap="round"></path>
+      <line id="gTheta" stroke="#fff" stroke-width="2.5"></line>
+      <text id="gThetaLbl" fill="#eef1f8" font-size="10" font-weight="700" text-anchor="middle"></text>
+      <text x="16" y="110" fill="#5d6684" font-size="8" text-anchor="middle">0</text>
+      <text x="184" y="110" fill="#5d6684" font-size="8" text-anchor="middle">1</text>
+    </svg>
+    <div id="pval" class="num">-</div>
+    <div id="pverdict"></div>
+    <div id="pexplain">at 200 ms into each pause. Above the line θ: answer now.</div>
+  </section>
+
+  <section class="panel" id="score">
+    <h2>Scoreboard <span class="sub">this session · <kbd>Space</kbd> resets</span></h2>
+    <div id="counts"><b class="num" id="cPauses">0</b> <span id="cPausesW">pauses</span>: <b class="num" id="cHolds">0</b> where you kept talking,
+      <b class="num" id="cFin">0</b> where you had finished</div>
+    <table class="sb">
+      <thead><tr><th></th><th style="color:var(--bob)">Bob today</th><th style="color:var(--model)">With the model</th></tr></thead>
+      <tbody>
+        <tr><td>Interrupted you<small>answered while you were only pausing</small></td>
+          <td class="big num" id="sIntBob">0</td><td class="big num" id="sIntModel">0</td></tr>
+        <tr><td>Answer time<small>average, when you had finished</small></td>
+          <td class="big num" id="sAvgBob">-</td><td class="big num" id="sAvgModel">-</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="panel" id="try">
+    <h2>Try this</h2>
+    <ol>
+      <li><span class="n">1</span><b>Finish a sentence.</b> <q>I'd like to order a pizza.</q> Stop. Model: 200 ms, timer: 700.</li>
+      <li><span class="n">2</span><b>Pause mid-sentence</b> for ~1 s: <q>I'd like to order a… pizza.</q> The timer cuts in; the model waits.</li>
+      <li><span class="n">3</span><b>Hesitate.</b> <q>So… um…</q> should make it wait.</li>
+      <li><span class="n">4</span><b>Fool it.</b> <q>Yes.</q> looks finished (it is!). Lists (<q>apples, pears…</q>) or a flat voice can trick it.</li>
+    </ol>
+  </section>
+</main>
+
+<footer>
+  <span><kbd>F</kbd> full screen</span>
+  <span>English-trained (AMI meetings): other languages are a guess</span>
+  <span id="fModel"></span>
+  <span id="fLat"></span>
+  <span class="spacer"></span>
+  <span>audio stays in memory, nothing is recorded</span>
+</footer>
+
+<div id="overlay">
+  <div class="card">
+    <h2>When should Bob answer?</h2>
+    <p>Bob, our robot, answers after <b>700 ms</b> of silence. Too fast and he cuts you off when you only pause; too slow and he feels sluggish.</p>
+    <p>A small model listens to the first <b>200 ms</b> of each pause and guesses: finished, or just pausing?</p>
+    <button id="startBtn">Start microphone</button>
+    <p id="startErr" class="err"></p>
+    <p style="font-size:0.85rem">Keys: <kbd>Space</kbd> reset scoreboard · <kbd>M</kbd> switch model · <kbd>F</kbd> full screen</p>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const AXIS_MS = 1200;      // race tracks span 0..1200 ms of silence
+const WINDOW_MS = 10000;   // timeline window
+const S = {
+  cfg: null, model: null, models: [], ws: null, wantWs: false, audio: null, rate: 0,
+  frames: [], lastT: 0, lastArr: 0, sil: 0, utt: 0,
+  pauses: new Map(), cur: null, lastP: null, latencies: [],
+};
+
+/* ------------------------------------------------------------------ connection */
+function wsUrl() { return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws"; }
+
+function connect() {
+  S.wantWs = true;
+  const ws = new WebSocket(wsUrl());
+  ws.binaryType = "arraybuffer";
+  S.ws = ws;
+  ws.onopen = () => {
+    $("conn").style.display = "none";
+    if (S.rate) ws.send(JSON.stringify({ type: "start", rate: S.rate }));
+  };
+  ws.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (e) { console.error(e); } };
+  ws.onclose = () => {
+    if (S.ws !== ws) return;
+    S.ws = null;
+    if (S.wantWs) { $("conn").style.display = "block"; setTimeout(connect, 1500); }
+  };
+}
+
+function send(obj) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(obj)); }
+
+async function startMic() {
+  const btn = $("startBtn"), err = $("startErr");
+  err.textContent = "";
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    err.innerHTML = "The browser only allows the microphone on a secure page. Open <code>http://localhost:" +
+      (location.port || 8765) + "</code> (not an IP address).";
+    return;
+  }
+  btn.disabled = true; btn.textContent = "Starting…";
+  const clean = new URLSearchParams(location.search).get("clean") === "1";
+  try {
+    // Bob's AFE runs with noise suppression, AGC and echo cancellation off: so do we (add ?clean=1 to turn them on)
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      channelCount: 1, echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean } });
+    const ctx = new AudioContext({ latencyHint: "interactive" });
+    await ctx.audioWorklet.addModule("/worklet.js");
+    const src = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, "pcm-sender", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    node.port.onmessage = (e) => { if (S.ws && S.ws.readyState === 1 && S.ws.bufferedAmount < 1 << 18) S.ws.send(e.data); };
+    if (ctx.state !== "running") await ctx.resume();
+    S.audio = { ctx, stream, node };
+    S.rate = ctx.sampleRate;
+    stream.getAudioTracks()[0].addEventListener("ended", () => showError("The microphone was disconnected. Reload the page."));
+    send({ type: "start", rate: S.rate });
+    $("overlay").classList.add("hidden");
+    $("micText").textContent = "listening";
+  } catch (e) {
+    btn.disabled = false; btn.textContent = "Start microphone";
+    const name = e && e.name;
+    if (name === "NotAllowedError" || name === "SecurityError")
+      showError("Microphone access was blocked. Click the microphone icon in the address bar, allow it, and press Start again.");
+    else if (name === "NotFoundError" || name === "OverconstrainedError")
+      showError("No microphone found. Plug one in (or pick it in the system sound settings) and press Start again.");
+    else if (name === "NotReadableError")
+      showError("The microphone is busy (another app is using it). Close that app and press Start again.");
+    else showError("Could not start the microphone: " + (e && e.message ? e.message : e));
+  }
+}
+
+function showError(msg) {
+  $("overlay").classList.remove("hidden");
+  $("startErr").textContent = msg;
+  $("micDot").className = "dot err"; $("micText").textContent = "mic error";
+}
+
+/* ------------------------------------------------------------------ events from the server */
+function onEvent(e) {
+  switch (e.type) {
+    case "hello":  // a new server session (first connect or reconnect): its stream clock starts at 0
+      S.cfg = e; S.models = e.models; S.frames = []; S.pauses.clear(); S.cur = null; S.lastT = 0; S.lastArr = 0;
+      clearTimeout(S.switchTimer); setModel(e.model, false); resetRace(); break;
+    case "started": break;
+    case "f": onFrame(e); break;
+    case "utt_start": break;
+    case "pause": onPause(e); break;
+    case "decision": onDecision(e); break;
+    case "fire": onFire(e); break;
+    case "verdict": onVerdict(e); break;
+    case "score": renderScore(e); break;
+    case "model": setModel(e.model, true); break;
+    case "error": toast(e.msg); break;
+  }
+}
+
+function onFrame(f) {
+  S.frames.push(f);
+  S.lastT = f.t; S.lastArr = performance.now(); S.sil = f.sil; S.utt = f.utt;
+  while (S.frames.length && S.frames[0].t < f.t - WINDOW_MS - 500) S.frames.shift();
+  $("micDot").className = "dot" + (f.sp ? " on" : " ok");
+  $("micText").textContent = f.sp ? "speech" : "listening";
+}
+
+function setModel(m, announce) {
+  S.model = m;
+  $("modelName").textContent = m.short;
+  $("modelRule").textContent = `decides at ${S.cfg.decision_ms} ms · else answers at ${m.fallback_ms} ms`;
+  $("fModel").textContent = `${m.label}: θ ${m.theta.toFixed(3)}, fallback ${m.fallback_ms} ms`;
+  $("modelBtn").style.display = S.models.length > 1 ? "" : "none";
+  layoutMarks(); drawGaugeStatic();
+  if (announce) {
+    toast(`Now: ${m.label}. Scoreboard reset.`);
+    clearTimeout(S.switchTimer); resetRace(); S.pauses.clear(); S.cur = null; S.lastP = null;
+    $("pval").textContent = "-"; $("pverdict").textContent = "";
+  }
+}
+
+const LINGER_MS = 1800;  // a verdict stays on screen at least this long before the next pause takes the race
+
+function onPause(e) {
+  const rec = { id: e.id, t_onset: e.t_onset, p: null, answer_now: false, fired: {}, fb: false, verdict: null, shownAt: 0 };
+  S.pauses.set(e.id, rec);
+  const cur = S.cur;
+  const wait = cur && cur.verdict && cur.shownAt ? LINGER_MS - (performance.now() - cur.shownAt) : 0;
+  clearTimeout(S.switchTimer);
+  if (wait > 0) S.switchTimer = setTimeout(() => showPause(rec), wait);
+  else showPause(rec);
+}
+
+// put a pause in the race panel and replay whatever already happened to it
+function showPause(rec) {
+  if (S.pauses.get(rec.id) !== rec) return;  // cleared (model switch)
+  S.cur = rec;
+  resetRace();
+  $("banner").className = ""; $("banner").textContent = "You paused…";
+  if (rec.p != null) applyDecision(rec);
+  for (const lane of ["model", "bob"]) if (rec.fired[lane] != null) applyFire(rec, lane);
+  if (rec.verdict) applyVerdict(rec);
+}
+
+function onDecision(e) {
+  const rec = S.pauses.get(e.id); if (!rec) return;
+  rec.p = e.p; rec.answer_now = e.answer_now;
+  S.lastP = e.p; S.latencies.push(e.latency_ms); if (S.latencies.length > 50) S.latencies.shift();
+  const avg = S.latencies.reduce((a, b) => a + b, 0) / S.latencies.length;
+  $("fLat").textContent = `compute ≈ ${avg.toFixed(0)} ms / decision`;
+  setGauge(e.p, e.theta);
+  if (S.cur === rec) applyDecision(rec);
+}
+
+function applyDecision(rec) {
+  $("statModel").textContent = rec.answer_now ? `✓ Answer now (p=${rec.p.toFixed(2)})` : `Wait… (p=${rec.p.toFixed(2)})`;
+}
+
+function onFire(e) {
+  const rec = S.pauses.get(e.id); if (!rec) return;
+  rec.fired[e.lane] = e.at;
+  if (e.lane === "model") rec.fb = !!e.fallback;
+  if (S.cur === rec) applyFire(rec, e.lane);
+}
+
+function applyFire(rec, lane) {
+  const at = rec.fired[lane], L = lane === "bob" ? "Bob" : "Model";
+  const flag = $("track" + L).querySelector(".flag");
+  flag.textContent = "answers";
+  flag.style.left = (100 * Math.min(at, AXIS_MS) / AXIS_MS) + "%";
+  flag.classList.add("show");
+  if (!rec.verdict) talk($("face" + L));
+  if (lane === "bob") $("statBob").textContent = `Answers at ${at} ms`;
+  else if (rec.fb) $("statModel").textContent = `Answers at ${at} ms (fallback)`;
+}
+
+function onVerdict(v) {
+  const rec = S.pauses.get(v.id); if (!rec) return;
+  rec.verdict = v;
+  if (S.cur === rec) applyVerdict(rec);
+}
+
+function applyVerdict(rec) {
+  const v = rec.verdict;
+  rec.shownAt = performance.now();
+  const b = $("banner"); b.className = "";
+  const lanes = { bob: $("laneBob"), model: $("laneModel") };
+  if (v.kind === "hold") {
+    for (const k of ["bob", "model"]) {
+      const bad = v[k] === "interrupted";
+      lanes[k].classList.add(bad ? "bad" : "good");
+      $(k === "bob" ? "statBob" : "statModel").textContent = bad ? "✗ Interrupted you!" : "✓ Waited for you";
+    }
+    const s = `${(v.silence_ms / 1000).toFixed(1)} s`;
+    const ib = v.bob === "interrupted", im = v.model === "interrupted";
+    if (ib && !im) b.innerHTML = `Only pausing (${s}): <span class="hl-bad">Bob today cut you off,</span> <span class="hl-good">the model waited.</span>`;
+    else if (ib && im) b.innerHTML = `Only pausing (${s}): <span class="hl-bad">both would have cut you off.</span>`;
+    else if (!ib && im) b.innerHTML = `Only pausing (${s}): <span class="hl-bad">the model jumped in too early.</span>`;
+    else b.innerHTML = `Short pause (${s}): <span class="hl-good">both waited for you.</span>`;
+  } else {
+    const d = v.bob_ms - v.model_ms;
+    lanes.bob.classList.add("good"); lanes.model.classList.add("good");
+    $("statBob").textContent = `✓ Answered at ${v.bob_ms} ms`;
+    $("statModel").textContent = `✓ Answered at ${v.model_ms} ms`;
+    if (d > 0) b.innerHTML = `You had finished: <span class="hl-good">the model answered ${d} ms sooner.</span>`;
+    else b.innerHTML = `You had finished; the model wasn't sure and waited: ${-d} ms slower.`;
+  }
+}
+
+function renderScore(s) {
+  $("cPauses").textContent = s.pauses; $("cPausesW").textContent = s.pauses === 1 ? "pause" : "pauses"; $("cHolds").textContent = s.holds; $("cFin").textContent = s.finished;
+  $("sIntBob").textContent = s.int_bob; $("sIntModel").textContent = s.int_model;
+  $("sAvgBob").textContent = s.avg_bob == null ? "-" : `${Math.round(s.avg_bob)} ms`;
+  $("sAvgModel").textContent = s.avg_model == null ? "-" : `${Math.round(s.avg_model)} ms`;
+  $("sIntBob").className = "big num" + (s.int_bob > s.int_model ? "" : s.int_bob < s.int_model ? " win" : "");
+  $("sIntModel").className = "big num" + (s.int_model < s.int_bob ? " win" : "");
+  $("sAvgBob").className = "big num" + (s.avg_bob != null && s.avg_bob < s.avg_model ? " win" : "");
+  $("sAvgModel").className = "big num" + (s.avg_model != null && s.avg_model < s.avg_bob ? " win" : "");
+  if (s.pauses === 0) { $("sIntBob").className = "big num"; $("sIntModel").className = "big num"; }
+}
+
+/* ------------------------------------------------------------------ race lanes */
+function layoutMarks() {
+  if (!S.cfg || !S.model) return;
+  const put = (track, ms, label) => {
+    const m = document.createElement("div"); m.className = "mark"; m.style.left = (100 * ms / AXIS_MS) + "%";
+    m.innerHTML = `<span>${label}</span>`; track.appendChild(m);
+  };
+  for (const id of ["trackBob", "trackModel"]) $(id).querySelectorAll(".mark").forEach((n) => n.remove());
+  put($("trackBob"), S.cfg.bob_ms, `${S.cfg.bob_ms} ms`);
+  put($("trackModel"), S.cfg.decision_ms, `${S.cfg.decision_ms} ms`);
+  put($("trackModel"), S.model.fallback_ms, `${S.model.fallback_ms} ms fallback`);
+}
+
+function resetRace() {
+  for (const k of ["Bob", "Model"]) {
+    $("lane" + k).className = "lane " + k.toLowerCase();
+    $("track" + k).querySelector(".fill").style.width = "0";
+    $("track" + k).querySelector(".flag").classList.remove("show");
+    $("face" + k).classList.remove("talk");
+  }
+  $("trackJudge").querySelector(".fill").style.width = "0";
+  $("statBob").textContent = "timer running…";
+  $("statModel").textContent = "listening…";
+  $("banner").className = "idle"; $("banner").textContent = "Say something, then stop talking.";
+}
+
+function talk(face) { face.classList.add("talk"); setTimeout(() => face.classList.remove("talk"), 900); }
+
+function raceElapsed(rec) {
+  const v = rec.verdict;
+  if (v) return v.kind === "hold" ? v.silence_ms : (S.cfg ? S.cfg.judge_ms : 3000);
+  if (!S.utt || S.sil <= 0) return null;
+  return S.sil + Math.min(performance.now() - S.lastArr, 64);  // smooth between 32 ms frames
+}
+
+function drawRace() {
+  const rec = S.cur; if (!rec) return;
+  const el = raceElapsed(rec); if (el == null) return;
+  const w = (100 * Math.min(el, AXIS_MS) / AXIS_MS) + "%";
+  $("trackBob").querySelector(".fill").style.width = w;
+  $("trackModel").querySelector(".fill").style.width = w;
+  $("trackJudge").querySelector(".fill").style.width = (100 * Math.min(el, 3000) / 3000) + "%";
+}
+
+/* ------------------------------------------------------------------ gauge */
+const G = { cx: 100, cy: 100, r: 82 };
+function arcPt(p) { const a = Math.PI * (1 - p); return [G.cx + G.r * Math.cos(a), G.cy - G.r * Math.sin(a)]; }
+function arcPath(p0, p1) {
+  const [x0, y0] = arcPt(p0), [x1, y1] = arcPt(p1);
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${G.r} ${G.r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+function drawGaugeStatic() {
+  $("gTrack").setAttribute("d", arcPath(0, 1));
+  const th = S.model ? S.model.theta : 0.5;
+  const [xa, ya] = arcPt(th), a = Math.PI * (1 - th);
+  const [xi, yi] = [G.cx + (G.r - 14) * Math.cos(a), G.cy - (G.r - 14) * Math.sin(a)];
+  const [xo, yo] = [G.cx + (G.r + 14) * Math.cos(a), G.cy - (G.r + 14) * Math.sin(a)];
+  const l = $("gTheta"); l.setAttribute("x1", xi); l.setAttribute("y1", yi); l.setAttribute("x2", xo); l.setAttribute("y2", yo);
+  const t = $("gThetaLbl"); const [xt, yt] = [G.cx + (G.r + 21) * Math.cos(a), G.cy - (G.r + 21) * Math.sin(a) + 3];
+  t.setAttribute("x", xt); t.setAttribute("y", yt); t.textContent = `θ ${th.toFixed(2)}`;
+  if (S.lastP != null) setGauge(S.lastP, th, true);
+}
+let gaugeShown = 0, gaugeTarget = 0;
+function setGauge(p, theta, instant) {
+  gaugeTarget = p;
+  if (instant) gaugeShown = p;
+  $("pval").textContent = p.toFixed(2);
+  const ans = p >= theta;
+  $("pverdict").textContent = ans ? "✓ finished: answer now" : "… still talking: wait";
+  $("pverdict").style.color = ans ? "var(--text)" : "var(--muted)";
+}
+function drawGauge() {
+  gaugeShown += (gaugeTarget - gaugeShown) * 0.18;
+  const p = Math.max(0.003, Math.min(1, gaugeShown));
+  $("gArc").setAttribute("d", S.lastP == null ? "" : arcPath(0, p));
+}
+
+/* ------------------------------------------------------------------ timeline canvas */
+const tl = $("tl"), tctx = tl.getContext("2d");
+function fitCanvas() {
+  const r = tl.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  tl.width = Math.max(1, Math.round(r.width * dpr)); tl.height = Math.max(1, Math.round(r.height * dpr));
+}
+window.addEventListener("resize", fitCanvas);
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+const C = {};
+function drawTimeline() {
+  const W = tl.width, H = tl.height, dpr = window.devicePixelRatio || 1;
+  tctx.clearRect(0, 0, W, H);
+  const now = S.lastT + (S.lastArr ? Math.min(performance.now() - S.lastArr, 80) : 0);
+  const t0 = now - WINDOW_MS;
+  const x = (t) => ((t - t0) / WINDOW_MS) * W;
+  const top = 22 * dpr, bot = H - 16 * dpr, ph = bot - top;
+  // seconds grid
+  tctx.fillStyle = C.faint; tctx.font = `${11 * dpr}px system-ui, sans-serif`; tctx.textAlign = "center";
+  for (let s = Math.ceil(t0 / 1000); s * 1000 <= now; s++) {
+    const xx = x(s * 1000);
+    tctx.fillStyle = "rgba(93,102,132,0.25)"; tctx.fillRect(xx, top, 1, ph);
+  }
+  tctx.fillStyle = C.faint; tctx.textAlign = "right";
+  tctx.fillText("now", W - 2 * dpr, H - 2 * dpr); tctx.textAlign = "left"; tctx.fillText("-10 s", 2 * dpr, H - 2 * dpr);
+  // speech shading + level bars
+  const fw = (32 / WINDOW_MS) * W;
+  for (const f of S.frames) {
+    if (f.t < t0) continue;
+    const xx = x(f.t - 32);
+    if (f.sp) { tctx.fillStyle = "rgba(127,166,255,0.16)"; tctx.fillRect(xx, top, fw + 0.5, ph); }
+    const lv = Math.max(0, Math.min(1, (f.db + 72) / 58));
+    const h = Math.max(1.5 * dpr, lv * ph * 0.92);
+    tctx.fillStyle = f.sp ? C.speech : "rgba(154,163,186,0.45)";
+    tctx.fillRect(xx + fw * 0.15, top + (ph - h) / 2, Math.max(1, fw * 0.7), h);
+  }
+  // pauses: decision dot at onset+200 ms, interruptions in red
+  tctx.textAlign = "center"; tctx.font = `700 ${12 * dpr}px system-ui, sans-serif`;
+  for (const rec of S.pauses.values()) {
+    if (rec.t_onset < t0 - 3000) continue;
+    const xo = x(rec.t_onset), xd = x(rec.t_onset + 200);
+    tctx.strokeStyle = "rgba(238,241,248,0.35)"; tctx.setLineDash([3 * dpr, 3 * dpr]); tctx.lineWidth = dpr;
+    tctx.beginPath(); tctx.moveTo(xo, top); tctx.lineTo(xo, bot); tctx.stroke(); tctx.setLineDash([]);
+    if (rec.p != null) {
+      const y = top + 8 * dpr;
+      tctx.beginPath(); tctx.arc(xd, y, 6 * dpr, 0, Math.PI * 2);
+      if (rec.answer_now) { tctx.fillStyle = C.model; tctx.fill(); }
+      else { tctx.strokeStyle = C.model; tctx.lineWidth = 2.5 * dpr; tctx.stroke(); tctx.fillStyle = C.bg; tctx.fill(); tctx.stroke(); }
+      tctx.fillStyle = C.text; tctx.fillText(rec.p.toFixed(2), xd, y - 10 * dpr);
+    }
+    const v = rec.verdict;
+    if (v && v.kind === "hold" && (v.bob === "interrupted" || v.model === "interrupted")) {
+      const xr = x(rec.t_onset + v.silence_ms);
+      tctx.fillStyle = "rgba(235,98,99,0.22)"; tctx.fillRect(xo, top, xr - xo, ph);
+      tctx.fillStyle = C.bad; tctx.fillText("✗ " + [v.bob === "interrupted" ? "Bob" : "", v.model === "interrupted" ? "model" : ""]
+        .filter(Boolean).join(" + "), (xo + xr) / 2, bot - 4 * dpr);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ misc */
+let toastTimer = 0;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+function toggleModel() {
+  if (S.models.length < 2 || !S.model) return;
+  const i = S.models.findIndex((m) => m.key === S.model.key);
+  send({ type: "model", key: S.models[(i + 1) % S.models.length].key });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!$("overlay").classList.contains("hidden")) {
+    if (e.key === "Enter") { e.preventDefault(); if (!$("startBtn").disabled) startMic(); }
+    return;
+  }
+  if (e.code === "Space") { e.preventDefault(); send({ type: "reset" }); toast("Scoreboard reset"); }
+  else if (e.key === "m" || e.key === "M") toggleModel();
+  else if (e.key === "f" || e.key === "F") {
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {});
+  }
+});
+$("modelBtn").addEventListener("click", (e) => { e.currentTarget.blur(); toggleModel(); });
+$("startBtn").addEventListener("click", startMic);
+
+function loop() {
+  drawTimeline(); drawRace(); drawGauge();
+  requestAnimationFrame(loop);
+}
+for (const k of ["bg", "text", "faint", "model", "bob", "speech", "bad"]) C[k] = css("--" + k);
+fitCanvas(); drawGaugeStatic(); resetRace(); connect(); loop();
+</script>
+</body>
+</html>

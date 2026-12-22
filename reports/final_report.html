@@ -1,0 +1,190 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@page { size: A4; margin: 15mm 16mm; @bottom-right { content: counter(page) " / " counter(pages); font-size: 8pt; color: #888; } }
+body { font-family: 'DejaVu Sans', sans-serif; font-size: 9.3pt; color: #191919; line-height: 1.38; }
+h1 { font-size: 16pt; margin: 0 0 2pt 0; } .sub { color: #666666; margin-bottom: 6pt; }
+h2 { font-size: 12pt; margin: 12pt 0 3pt 0; border-bottom: 1.5px solid #e5e5e5; padding-bottom: 2pt; }
+p { margin: 2pt 0 5pt 0; } ul, ol { margin: 2pt 0 5pt 0; padding-left: 14pt; } li { margin: 1.2pt 0; }
+table { border-collapse: collapse; width: 100%; margin: 3pt 0 5pt 0; font-size: 8.5pt; }
+th { text-align: left; color: #666666; font-weight: 600; border-bottom: 1.2px solid #cfcfcf; padding: 2.5pt 4pt; }
+td { border-bottom: 1px solid #eeeeee; padding: 2.5pt 4pt; vertical-align: top; }
+.ci { color: #666666; font-size: 7.6pt; } .note { color: #666666; font-size: 8pt; }
+.box { background: #f3f7fd; border-left: 3px solid #257de0; padding: 4pt 8pt; margin: 5pt 0; }
+.warn { background: #fdf6ef; border-left: 3px solid #f47230; padding: 4pt 8pt; margin: 5pt 0; }
+img { width: 88%; display: block; margin: 2pt auto; } .keep { page-break-inside: avoid; }
+code { font-size: 8pt; }
+</style></head><body>
+
+<h1>End-of-turn prediction for Bob: final report</h1>
+<div class="sub">Steps 1&ndash;7 of the proposal: data, baselines, models, sound + words, Bob's audio, errors
+&nbsp;·&nbsp; December 2026</div>
+
+<div class="box"><b>The task.</b> When someone talking to Bob pauses, decide whether they have <b>finished</b>
+(a <i>shift</i>: Bob should answer) or are only <b>pausing</b> (a <i>hold</i>: Bob should wait), using only the
+audio up to <b>200 ms</b> into the silence. Bob today answers after a fixed <b>700 ms</b> of silence. The score that
+matters: how much sooner Bob answers finished turns <i>at the same interruption rate</i> as a timer.</div>
+
+<div class="box"><b>Outcome.</b>
+<ol>
+<li>Bob's 700 ms timer interrupts <b>28%</b> of mid-turn pauses in AMI meetings; no fixed timer
+is both fast and polite.</li>
+<li>Classic voice-feature models reach AUC 0.72&ndash;0.73
+on a headset but only about 0.62 on a table mic; even with a tuned fallback the best saves
+only 35 ms on Bob-sim and nothing on the table mic.</li>
+<li>Fine-tuning Smart Turn on AMI lifts AUC from 0.59&ndash;0.62 to <b>0.74 (table mic),
+0.77 (Bob-sim), 0.79 (headset)</b>, runs in
+37 ms, and keeps Smart Turn's own skill (AUC 0.96 vs 0.978).</li>
+<li>With a fallback of 0.80&ndash;0.95 s picked on validation, the fine-tuned model answers finished turns
+<b>47 / 120 /
+153 ms sooner</b> (table mic / Bob-sim / headset) than a timer that
+interrupts as often; all three intervals exclude zero.</li>
+<li><b>Bob's speech-to-text adds nothing.</b> Even perfect words would only be about as good as the voice model (AUC 0.76 from human
+transcripts), and Bob's transcripts are 28%&ndash;57% wrong and arrive at
+~1.05 s, by which time a timer does as well.</li>
+</ol></div>
+
+<h2>1 &middot; The data</h2>
+<p><b>AMI Meeting Corpus</b> (CC BY 4.0): real meetings of four people, each with a headset microphone, plus
+microphones on the table. Each pause (&ge; 200 ms of silence inside someone's speech) is one example: a
+<b>hold</b> if the same person speaks again within 3 s before anyone else takes the floor, otherwise a
+<b>shift</b>. Speech activity comes from each speaker's headset, allowed only inside that speaker's
+human-transcribed words. Pauses where someone else was already talking are left out. Every pause exists in
+three versions: the speaker's <b>headset</b>, the <b>table mic</b> (Array1-01), and <b>Bob-sim</b> (the headset
+through a simulation of Bob's room, distance, noise and Opus codec).</p>
+<table class="keep"><tr><th>split</th><th>meetings</th><th>speakers</th><th>pauses</th><th>shift</th></tr><tr><td>train</td><td>6</td><td>24</td><td>4,075</td><td>24%</td></tr><tr><td>val</td><td>12</td><td>12</td><td>6,333</td><td>35%</td></tr><tr><td>test</td><td>16</td><td>16</td><td>10,992</td><td>31%</td></tr><tr><td><b>all</b></td><td><b>34</b></td><td><b>52</b></td><td><b>21,400</b></td><td><b>31%</b></td></tr></table>
+<p class="note">Splits follow AMI's own speaker groups (train / dev / eval), so no speaker appears in two splits.
+Validation and test hold every meeting of their groups; AMI reuses each group of four across its meetings, so
+16 test meetings still mean only 16 test speakers.</p>
+<div class="warn"><b>Changed from the first version of this report</b> (3 test and 3 validation meetings): with
+22 more meetings, AUCs are 0.01&ndash;0.05 lower and the time saved fell from 114 / 185 / 220 ms to the
+values below, with much tighter intervals. Training data and models are unchanged. The conclusions hold,
+except one: the Smart Turn start now costs a little AUC on meetings (step 4).</div>
+<p>Mid-turn pauses are long: median <b>440 ms</b>, and 28% last over
+700 ms. Finished turns are the minority (31%).</p>
+
+<h2>2 &middot; Baseline: a fixed silence timer</h2>
+<table class="keep"><tr><th>timer</th><th>300 ms</th><th>500 ms</th><th>700 ms</th><th>1000 ms</th><th>1500 ms</th></tr>
+<tr><td>holds interrupted, all 34 meetings</td><td>72%</td><td>43%</td><td>28%</td><td>16%</td><td>8%</td></tr>
+<tr><td>holds interrupted, test meetings</td><td>72.4%</td><td>44.0%</td><td>28.7%</td><td>16.2%</td><td>7.4%</td></tr></table>
+<p>A timer of T ms answers every finished turn after T ms and interrupts every hold longer than T. Shorter is
+faster and ruder; no setting is good at both. A model has to beat the timer <i>curve</i>: answer sooner at the
+same interruption rate. (28% vs 28.7% for 700 ms: all meetings vs the 16 test meetings.)</p>
+
+<h2>3 &middot; Classic models on voice features</h2>
+<p>16 voice features of the last seconds before the pause (pitch level, range and slope, energy and its fall,
+voicing, speaking rate, length of the last syllable, &hellip;), and 7 word features from the human transcript.
+Two features were dropped: the trailing-silence length (an artifact of where the clip is cut, which leaks the
+label) and a "has a transcript" flag (true for 99.4% of pauses, so it carries nothing). Hyperparameters were
+picked on validation; the operating point too (θ for the timer's validation interruption rate, fallback 1.5 s).</p>
+<table class="keep"><tr><th>model</th><th>headset AUC</th><th>saved vs timer</th><th>table mic AUC</th><th>saved vs timer</th></tr>
+<tr><td>Logistic regression, voice</td><td>0.71 <span class='ci'>(0.67&ndash;0.74)</span></td><td>&minus;72 ms</td><td>0.61 <span class='ci'>(0.58&ndash;0.64)</span></td><td>&minus;294 ms</td></tr><tr><td>Random forest, voice</td><td>0.73 <span class='ci'>(0.70&ndash;0.76)</span></td><td>&minus;35 ms</td><td>0.62 <span class='ci'>(0.60&ndash;0.64)</span></td><td>&minus;292 ms</td></tr><tr><td>LightGBM, voice</td><td>0.72 <span class='ci'>(0.68&ndash;0.75)</span></td><td>&minus;63 ms</td><td>0.62 <span class='ci'>(0.60&ndash;0.64)</span></td><td>&minus;288 ms</td></tr><tr><td>Logistic regression, voice + words*</td><td>0.76 <span class='ci'>(0.72&ndash;0.79)</span></td><td>+21 ms</td><td>0.76 <span class='ci'>(0.72&ndash;0.79)</span></td><td>+37 ms</td></tr></table>
+<p class="note">* Human transcripts, which Bob does not have; see step 5 for Bob's own. Brackets: 95% interval
+from resampling whole speakers.</p>
+<p>Voice features carry real signal close to the mouth and little of it from across the table. With the 1.5 s
+fallback they lose to a timer; with the fallback tuned on validation (the protocol of step 5) the best (LightGBM)
+saves +35 ms <span class='ci'>(+19 to +59)</span> on Bob-sim and +63 ms <span class='ci'>(+34 to +95)</span> on a headset,
+and nothing on the table mic (&minus;13 ms <span class='ci'>(&minus;29 to +1)</span>): about a third of the fine-tuned model. The strongest
+single cue is how many words the turn has so far.</p>
+
+<h2>4 &middot; Fine-tuning Smart Turn</h2>
+<p><b>Smart Turn v3.2</b> (Pipecat, BSD-2) is an 8M-parameter Whisper-tiny-based end-of-turn classifier trained
+on single sentences, most of them synthetic. Out of the box it reproduces its published accuracy on its own
+test set (AUC 0.978) but scores only 0.59&ndash;0.62 on AMI. It was fine-tuned on AMI
+training pauses in all three microphone versions, with a slice of its own data mixed in, on the GPU (about 32
+minutes per run for this recipe); the checkpoint with the best validation AUC is kept.</p>
+<table class="keep"><tr><th>model</th><th>table mic</th><th>Bob-sim</th><th>headset</th><th>Smart Turn test</th></tr>
+<tr><td>Smart Turn v3.2 as published (no training)</td><td>0.59</td><td>0.59</td><td>0.62</td><td>0.978</td></tr><tr><td>Fine-tuned: AMI + Bob-sim + Smart Turn slice (main, 2 seeds)</td><td>0.72&ndash;0.74</td><td>0.75&ndash;0.77</td><td>0.77&ndash;0.79</td><td>0.96&ndash;0.97</td></tr><tr><td>Fine-tuned, encoder frozen</td><td>0.73</td><td>0.75</td><td>0.78</td><td>0.962</td></tr><tr><td>Fine-tuned on AMI only (2 seeds)</td><td>0.74</td><td>0.77</td><td>0.80</td><td>0.86&ndash;0.87</td></tr><tr><td>Plain Whisper-tiny start, AMI only (2 seeds)</td><td>0.73&ndash;0.74</td><td>0.77</td><td>0.79&ndash;0.80</td><td>0.55&ndash;0.62</td></tr></table>
+<ul>
+<li><b>Fine-tuning works:</b> AUC rises by 0.15&ndash;0.18 on every microphone.</li>
+<li><b>On meetings, Smart Turn's pretraining is not what helps.</b> Starting from plain Whisper-tiny gives the
+same AUC as starting from Smart Turn on AMI alone, and the main recipe (Smart Turn start plus its mixed-in data)
+is 0.01&ndash;0.02 AUC <i>below</i> AMI only. What it buys is that the model <b>still works on single
+sentences</b> (AUC 0.96&ndash;0.97 vs 0.86 for AMI only and
+0.55&ndash;0.62 from plain Whisper).
+That is close to how people speak to Bob, so the main recipe is still the one to use: a small loss on
+meetings for not losing short commands.</li>
+<li><b>Little data goes far:</b> with 500 pauses the Bob-sim AUC is already
+0.72 (2 seeds), vs
+0.76 with all
+3,810. A few hundred of Bob's own pauses could adapt it.</li>
+<li><b>Fast enough:</b> int8 ONNX, 37 ms median on 6 CPU threads (115 ms on one).</li>
+</ul>
+
+<h2>5 &middot; Sound + words, with Bob's real speech-to-text</h2>
+<p>Every clip (train, val and test, all three microphones: 64,200 clips) was transcribed with Bob's own
+speech-to-text (faster-whisper small, English, his decoding options; run on the GPU, which differs from Bob's
+CPU on 2.8% of words with the same error rate). Word error rate inside the clip: <b>28%</b>
+headset, <b>50%</b> Bob-sim, <b>57%</b> table mic. Text models
+were trained on the training meetings; the score combiner (3&ndash;4 weights) on validation, with out-of-fold
+scores there for picking θ.</p>
+<table class="keep"><tr><th>AUC on test</th><th>table mic</th><th>Bob-sim</th><th>headset</th></tr><tr><td>Words, human transcript (upper bound)</td><td>0.76 <span class='ci'>(0.73&ndash;0.80)</span></td><td>0.76 <span class='ci'>(0.73&ndash;0.80)</span></td><td>0.76 <span class='ci'>(0.73&ndash;0.80)</span></td></tr><tr><td>Words, Bob's speech-to-text</td><td>0.63 <span class='ci'>(0.60&ndash;0.66)</span></td><td>0.67 <span class='ci'>(0.65&ndash;0.69)</span></td><td>0.67 <span class='ci'>(0.65&ndash;0.70)</span></td></tr><tr><td>Fine-tuned Smart Turn (voice only)</td><td>0.74 <span class='ci'>(0.71&ndash;0.78)</span></td><td>0.77 <span class='ci'>(0.73&ndash;0.80)</span></td><td>0.79 <span class='ci'>(0.76&ndash;0.82)</span></td></tr><tr><td>Fine-tuned Smart Turn + Bob's words</td><td>0.74 <span class='ci'>(0.71&ndash;0.77)</span></td><td>0.77 <span class='ci'>(0.74&ndash;0.81)</span></td><td>0.80 <span class='ci'>(0.76&ndash;0.83)</span></td></tr></table>
+<p><b>Timing decides it.</b> Bob starts speech-to-text after 300 ms of silence and it takes about 760 ms, so
+text exists at about 1.05 s after the pause starts. Time saved vs a timer with the same interruption rate:</p>
+<table class="keep"><tr><th>policy</th><th>table mic</th><th>Bob-sim</th><th>headset</th></tr><tr><td>Voice model at 200 ms, fallback 1.5 s</td><td>&minus;14 ms <span class='ci'>(&minus;78 to +99)</span></td><td>+25 ms <span class='ci'>(&minus;60 to +143)</span></td><td>+86 ms <span class='ci'>(+8 to +194)</span></td></tr><tr><td>Words only, once speech-to-text is done (~1.05 s)</td><td>&minus;3 ms <span class='ci'>(&minus;8 to +6)</span></td><td>+7 ms <span class='ci'>(+1 to +16)</span></td><td>+10 ms <span class='ci'>(+4 to +17)</span></td></tr><tr><td>Voice at 200 ms, then words at ~1.05 s, then 1.5 s</td><td>+41 ms <span class='ci'>(&minus;17 to +127)</span></td><td>+105 ms <span class='ci'>(+28 to +196)</span></td><td>+142 ms <span class='ci'>(+76 to +227)</span></td></tr><tr><td><b>Voice at 200 ms, fallback picked on val</b> <span class='ci'>(800, 950, 950 ms)</span></td><td><b>+47 ms <span class='ci'>(+17 to +79)</span></b></td><td><b>+120 ms <span class='ci'>(+57 to +193)</span></b></td><td><b>+153 ms <span class='ci'>(+97 to +220)</span></b></td></tr></table>
+<div class="warn"><b>Correction to the phase-2 report.</b> It credited the words with about 120 ms in the
+"voice, then words" cascade. The same gain appears with <i>any</i> text model, and with no words at all once
+the fallback is shortened: at ~1.05 s few holds are still silent, so the text stage behaves like a 1.05 s timer.
+The gain is the shorter fallback, not the words.</div>
+<div class="keep"><img src="final_fig_tradeoff.png"><p class="note">Bob-sim test pauses. Grey: every fixed
+timer. Points below the grey line answer sooner than a timer that interrupts as often.</p></div>
+
+<h2>6 &middot; Bob's own audio</h2>
+<p>No recordings of people were made (the owner chose not to collect data until there is consent). Instead:
+<b>Bob-sim</b> (step 1) and a <b>replay dry run</b>: AMI audio played through Bob's real listening code with the
+capture module, to check it finds pauses and labels them like the reference. Bob's speech detector finds
+42&ndash;56% of the pauses (it merges short gaps); its own labels agree with the reference at &kappa; = 0.80 in
+one-to-one speech but only 0.20 in four-person meetings; and Bob's 700 ms timer fires in 40&ndash;44% of the
+pauses his detector finds. A test set from Bob needs about 1,000 pauses from 8+ people (2&ndash;2.5 h of talk), with consent;
+<code>turn_capture</code> is ready but switched off.</p>
+
+<h2>7 &middot; Where the model goes wrong</h2>
+<p>Fine-tuned model on headset test pauses, at a threshold picked on validation with the 1.5 s fallback:</p>
+<ul>
+<li><b>Short turns.</b> A pause after only 1&ndash;2 words is interrupted <b>81%</b> of the time vs
+18% after 11+ words; after under 0.5 s of speech 54% vs 17% after
+5+ s. In meetings most very short turns <i>are</i> finished ("yeah.", "okay."), and the model learned that.
+For Bob, who hears many short commands, this is the most important weakness.</li>
+<li><b>The end of long turns is missed:</b> 51% of shifts after 11+ words wait for the fallback vs
+5% after 1&ndash;2 words.</li>
+<li><b>"Are you with me?" pauses sound finished:</b> holds where someone answered "mm-hmm" inside the pause are
+interrupted 48% vs 29%. Speakers signal "your turn for a nod" much like "your turn".</li>
+<li><b>Long hesitations are interrupted more</b> (45% for 1.5&ndash;3 s pauses vs 30% for
+0.2&ndash;0.5 s); these are the least costly interruptions, as the speaker was slow to go on.</li>
+<li><b>Speakers differ a lot:</b> per-speaker AUC 0.71&ndash;0.90
+(headset), 0.62&ndash;0.88 (table mic).</li>
+</ul>
+<p class="note">Tables per slice and the 40 most confident mistakes (with audio paths):
+<code>runs/analysis/</code>.</p>
+<h3 style="font-size:10pt;margin:6pt 0 2pt 0">Label quality</h3>
+<p><b>Pending:</b> a listening check of 100 test pauses (<code>scripts/label_audit.py</code>, page in <code>data/audit/</code>) will give the label accuracy. Until then the label quality is only bounded indirectly: speech activity is restricted to each speaker's human-transcribed words, so a hold always needs the same speaker's own transcribed words after the pause.</p>
+
+<div class="keep"><img src="final_fig_auc.png" style="width:92%"></div>
+
+<h2>Limitations</h2>
+<ul>
+<li><b>Few test speakers:</b> 16 meetings but only 16 people (AMI reuses each group
+of four), and intervals resample people, so they stay fairly wide. All of AMI's dev/eval meetings are already
+used; more <i>speakers</i> would need another corpus.</li>
+<li><b>Meetings are not Bob.</b> Four people around a table pause, overlap and backchannel differently from one
+person talking to a robot. Bob-sim models the microphone, not the conversation.</li>
+<li><b>English only.</b> See the appendix for a first look at Spanish.</li>
+<li><b>Labels are automatic</b> (from headset activity inside transcribed words); see "Label quality".</li>
+<li><b>One operating point:</b> the timer's interruption rate. A different budget (fewer interruptions, slower
+answers) changes the numbers, not the ranking.</li>
+</ul>
+
+<h2>How to reproduce</h2>
+<p><code>ml/turn-taking/scripts/reproduce.sh</code> runs every step in order and reuses what is already on disk;
+this report is <code>scripts/build_final_report.py</code>. Code, splits and metrics are documented in
+<code>ml/turn-taking/README.md</code>.</p>
+
+<h2>Appendix &middot; Spanish, first look</h2>
+<p>The Smart Turn data already includes Spanish clips (single sentences labelled complete / incomplete; no
+conversations). The same models, scored on its test split:</p>
+<table class="keep"><tr><th>AUC</th><th>English</th><th>Spanish, synthetic voice</th><th>Spanish, human voice</th></tr><tr><td>Smart Turn v3.2 as published</td><td>0.983 <span class='ci'>(n=7,820)</span></td><td>0.972 <span class='ci'>(n=1,287)</span></td><td>0.937 <span class='ci'>(n=496)</span></td></tr><tr><td>Fine-tuned on AMI (main)</td><td>0.965 <span class='ci'>(n=1,978)</span></td><td>0.953 <span class='ci'>(n=323)</span></td><td>0.907 <span class='ci'>(n=131)</span></td></tr><tr><td>LightGBM on voice features</td><td>0.865 <span class='ci'>(n=7,820)</span></td><td>0.850 <span class='ci'>(n=1,287)</span></td><td>0.681 <span class='ci'>(n=496)</span></td></tr></table>
+<p class="note">The fine-tuned model is scored on the fixed 8,000-clip subset of the test split that every
+fine-tuning run uses, hence the smaller n.</p>
+<p>Real Spanish speech is the hardest case for every model, and fine-tuning on English meetings costs more in
+Spanish than in English. If Bob will talk Spanish, Spanish has to be in the fine-tuning data. A Spanish
+conversation corpus with one track per speaker (MagicData "Duplex Spanish", ~10 h, free for research) would
+allow the AMI analysis in Spanish; it needs a sign-in to download.</p>
+</body></html>
